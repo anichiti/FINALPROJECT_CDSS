@@ -33,30 +33,7 @@ def get_condition_with_details():
 
     print(f"Saved {len(data.get('entry', []))} patient records to {file_path}")
 
-# Load the conditions bundle
-# Extract diagnosis code and severity from saved file
-def extract_codes_and_severity():
-    file_path = data_dir / "conditions.json"  # ✅ Fixed path
-    with open(file_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    for entry in data.get("entry", []):
-        resource = entry["resource"]
-
-        # Diagnosis
-        diagnosis_code = resource["code"]["coding"][0]["code"]
-        diagnosis_display = resource["code"]["coding"][0]["display"]
-
-        # Severity
-        severity_code = resource["severity"]["coding"][0]["code"]
-        severity_display = resource["severity"]["coding"][0]["display"].lower()
-
-        print(f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
-              f"Severity: {severity_code} ({severity_display})")
-
-
 
 if __name__ == "__main__":
-    # fetch_patient()
+    fetch_patient()
     # get_condition_with_details()
-    extract_codes_and_severity()

@@ -1,156 +1,92 @@
-# src/main2.py
-# Read FHIR bundles, match Rheumatoid Arthritis (SNOMED 69896004),
-# extract severity (prefer coding.display), and print one line per patient
-# WITH a short ACR-guideline-based recommendation.
-
 import json
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent
-PATIENTS = BASE / "patients.json"
-CONDITIONS = BASE / "conditions.json"
+BASE_URL = "http://hapi.fhir.org/baseR4"
+data_dir = Path("data")
+data_dir.mkdir(exist_ok=True)
 
-RA_SNOMED = "69896004"  # Rheumatoid arthritis
+def extract_codes_and_severity():
+    file_path = data_dir / "conditions.json"
+    recommendations_file = data_dir / "recommendations.txt"
 
-# Allowed severities (print only these); compare case-insensitively, print original text.
-ALLOWED = {
-    "low", "mild", "moderate", "high", "severe",
-    "low to moderate", "mild to moderate",
-    "moderate to high", "moderate to severe"
-}
-ALLOWED_LOWER = {s.lower() for s in ALLOWED}
+    # start fresh each run
+    recommendations_file.write_text("", encoding="utf-8")
 
-# Simple severity -> treatment text (concise, from ACR 2021; no normalization of severity text)
-REC_MAP = {
-    "low": (
-        "Start a csDMARD; hydroxychloroquine preferred. "
-        "Sulfasalazine over methotrexate; methotrexate over leflunomide. "
-        "Avoid longer-term glucocorticoids; reassess in ~3 months."
-    ),
-    "mild": (
-        "Start a csDMARD; hydroxychloroquine preferred. "
-        "Consider sulfasalazine; reassess in ~3 months."
-    ),
-    "low to moderate": (
-        "Start methotrexate OR hydroxychloroquine (if closer to low). "
-        "Use treat-to-target; escalate if not at target in 3–6 months."
-    ),
-    "mild to moderate": (
-        "Start methotrexate OR hydroxychloroquine (if closer to low). "
-        "Use treat-to-target; escalate if not at target in 3–6 months."
-    ),
-    "moderate": (
-        "Start methotrexate monotherapy; titrate to ≥15 mg/week within 4–6 weeks if tolerated. "
-        "Avoid longer-term glucocorticoids. If not at target on max MTX, add a bDMARD or tsDMARD."
-    ),
-    "moderate to high": (
-        "Start methotrexate promptly (treat-to-target). "
-        "If not at target on max MTX, add a bDMARD or tsDMARD rather than triple therapy."
-    ),
-    "moderate to severe": (
-        "Start methotrexate promptly (treat-to-target). "
-        "If not at target on max MTX, add a bDMARD or tsDMARD rather than triple therapy."
-    ),
-    "high": (
-        "Start methotrexate promptly (treat-to-target). "
-        "Consider early escalation. If not at target on max MTX, add a bDMARD or tsDMARD."
-    ),
-    "severe": (
-        "Start methotrexate promptly (treat-to-target). "
-        "Consider early addition of a bDMARD or tsDMARD if rapid control needed."
-    ),
-}
+    with open(file_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
 
-def read_json(path: Path):
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    for entry in data.get("entry", []):
+        resource = entry["resource"]
 
-def iter_bundle(bundle: dict, rtype: str):
-    """Yield .entry[].resource of the given type from a FHIR Bundle."""
-    if not isinstance(bundle, dict) or bundle.get("resourceType") != "Bundle":
-        return
-    for entry in bundle.get("entry", []):
-        res = (entry or {}).get("resource") or {}
-        if res.get("resourceType") == rtype:
-            yield res
+        # Diagnosis
+        diagnosis_code = resource["code"]["coding"][0]["code"]
+        diagnosis_display = resource["code"]["coding"][0]["display"]
 
-def patient_index(patients_bundle: dict):
-    """Return {patient_id: display_name}."""
-    idx = {}
-    for p in iter_bundle(patients_bundle, "Patient"):
-        pid = str(p.get("id") or "").strip()
-        if not pid:
-            continue
-        nm = (p.get("name") or [{}])[0]
-        name = ""
-        if isinstance(nm, dict):
-            name = nm.get("text") or " ".join(
-                (nm.get("given") or []) + ([nm.get("family")] if nm.get("family") else [])
+        # Severity
+        severity_code = resource["severity"]["coding"][0]["code"]
+        severity_display = resource["severity"]["coding"][0]["display"].lower()
+
+        print(f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
+              f"Severity: {severity_code} ({severity_display})")
+
+        recommendation_text = None
+
+        if diagnosis_code == "69896004" and severity_display == "mild":
+            recommendation_text = (
+                "Recommendation: Start a csDMARD; hydroxychloroquine preferred.\n"
+                "Sulfasalazine over methotrexate; methotrexate over leflunomide.\n"
+                "Avoid longer-term glucocorticoids; reassess in ~3 months.\n"
+                "Reason:\n"
+                f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
+                f"Severity: {severity_code} ({severity_display})\n"
+                + "-" * 60 + "\n"
             )
-        idx[pid] = name or f"Patient/{pid}"
-    return idx
 
-def condition_patient_id(cond_res: dict) -> str:
-    """Get patient id from Condition.subject.reference (e.g., 'Patient/123')."""
-    ref = (cond_res.get("subject") or {}).get("reference", "")
-    return ref.split("/")[-1] if isinstance(ref, str) and ref else ""
+        elif diagnosis_code == "69896004" and severity_display == "mild to moderate":
+            recommendation_text = (
+                "Recommendation: Start methotrexate OR hydroxychloroquine (if closer to low).\n"
+                "Use treat-to-target; escalate if not at target in 3–6 months.\n"
+                "Reason:\n"
+                f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
+                f"Severity: {severity_code} ({severity_display})\n"
+                + "-" * 60 + "\n"
+            )
 
-def is_ra_condition(cond_res: dict) -> bool:
-    """Check if Condition.code contains SNOMED RA (69896004)."""
-    for c in (cond_res.get("code") or {}).get("coding", []):
-        if c.get("system") == "http://snomed.info/sct" and c.get("code") == RA_SNOMED:
-            return True
-    return False
+        elif diagnosis_code == "69896004" and severity_display == "moderate":
+            recommendation_text = (
+                "Recommendation: Start methotrexate monotherapy; titrate to >=15 mg/week within 4–6 weeks if tolerated.\n"
+                "Avoid longer-term glucocorticoids. If not at target on max MTX, add a bDMARD or tsDMARD.\n"
+                "Reason:\n"
+                f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
+                f"Severity: {severity_code} ({severity_display})\n"
+                + "-" * 60 + "\n"
+            )
 
-def extract_severity_raw(cond_res: dict) -> str:
-    """
-    Return severity exactly as in JSON, preferring coding.display/code over text.
-    (Some servers put 'Diagnosis' in text, which is not a severity.)
-    """
-    sev = cond_res.get("severity")
-    if isinstance(sev, dict):
-        coding = sev.get("coding")
-        if isinstance(coding, list) and coding:
-            c0 = coding[0] or {}
-            for key in ("display", "code"):
-                val = c0.get(key)
-                if isinstance(val, str) and val.strip():
-                    return val  # keep original text/case
-        txt = sev.get("text")
-        if isinstance(txt, str):
-            return txt
-    if isinstance(sev, str):
-        return sev
-    return ""
+        elif diagnosis_code == "69896004" and severity_display == "moderate to severe":
+            recommendation_text = (
+                "Recommendation: Start methotrexate promptly (treat-to-target).\n"
+                "If not at target on max MTX, add a bDMARD or tsDMARD rather than triple therapy.\n"
+                "Reason:\n"
+                f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
+                f"Severity: {severity_code} ({severity_display})\n"
+                + "-" * 60 + "\n"
+            )
 
-def recommendation_for(severity_text: str) -> str | None:
-    key = (severity_text or "").strip().lower()
-    return REC_MAP.get(key)
+        elif diagnosis_code == "69896004" and severity_display == "severe":
+            recommendation_text = (
+                "Recommendation: Start methotrexate promptly (treat-to-target).\n"
+                "Consider early escalation. If not at target on max MTX, add a bDMARD or tsDMARD.\n"
+                "Reason:\n"
+                f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
+                f"Severity: {severity_code} ({severity_display})\n"
+                + "-" * 60 + "\n"
+            )
 
-def main():
-    patients_bundle = read_json(PATIENTS)
-    conditions_bundle = read_json(CONDITIONS)
-
-    patients = patient_index(patients_bundle)
-    printed = set()  # print only first allowed severity per patient
-
-    for cond in iter_bundle(conditions_bundle, "Condition"):
-        if not is_ra_condition(cond):
-            continue
-        pid = condition_patient_id(cond)
-        if not pid or pid not in patients or pid in printed:
-            continue
-
-        sev = extract_severity_raw(cond)  # EXACT text from JSON
-        sev_lower = sev.strip().lower() if isinstance(sev, str) else ""
-        if not sev_lower or sev_lower not in ALLOWED_LOWER:
-            continue  # skip junk like "Diagnosis"
-
-        rec = recommendation_for(sev)
-        if not rec:
-            rec = "No guideline text mapped for this severity."
-        print(f"{patients[pid]} (ID {pid}) -> RA severity: {sev} | Recommendation: {rec}")
-        printed.add(pid)
+        # append to file if we built a recommendation
+        if recommendation_text:
+            print(recommendation_text, end="")
+            with open(recommendations_file, "a", encoding="utf-8") as rf:
+                rf.write(recommendation_text)
 
 if __name__ == "__main__":
-    main()
+    extract_codes_and_severity()
