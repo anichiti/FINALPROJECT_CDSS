@@ -5,12 +5,36 @@ BASE_URL = "http://hapi.fhir.org/baseR4"
 data_dir = Path("data")
 data_dir.mkdir(exist_ok=True)
 
+rules_file = data_dir / "treatment_recommendations.txt"
+
+def load_recommendations():
+    rules = []
+    with open(rules_file, "r", encoding="utf-8") as f:
+        for line in f:
+            if "|" in line:
+                diagnosis_code, severity, recommendation = line.strip().split("|", 2)
+                rules.append({
+                    "diagnosis_code": diagnosis_code,
+                    "severity": severity.lower(),
+                    "recommendation": recommendation
+                })
+    return rules
+
+def find_recommendation(diagnosis_code, severity, rules):
+    for rule in rules:
+        if rule["diagnosis_code"] == diagnosis_code and rule["severity"] == severity.lower():
+            return rule["recommendation"]
+    return None
+
 def extract_codes_and_severity():
     file_path = data_dir / "conditions.json"
-    recommendations_file = data_dir / "recommendations.txt"
+    output_file = data_dir / "recommendations_output.txt"
 
     # start fresh each run
-    recommendations_file.write_text("", encoding="utf-8")
+    output_file.write_text("", encoding="utf-8")
+
+    # load recommendations from text file
+    rules = load_recommendations()
 
     with open(file_path, "r", encoding="utf-8") as f:
         data = json.load(f)
@@ -29,64 +53,18 @@ def extract_codes_and_severity():
         print(f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
               f"Severity: {severity_code} ({severity_display})")
 
-        recommendation_text = None
+        recommendation = find_recommendation(diagnosis_code, severity_display, rules)
 
-        if diagnosis_code == "69896004" and severity_display == "mild":
-            recommendation_text = (
-                "Recommendation: Start a csDMARD; hydroxychloroquine preferred.\n"
-                "Sulfasalazine over methotrexate; methotrexate over leflunomide.\n"
-                "Avoid longer-term glucocorticoids; reassess in ~3 months.\n"
-                "Reason:\n"
-                f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
+        if recommendation:
+            rec_text = (
+                f"Recommendation: {recommendation}\n"
+                f"Reason:\nDiagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
                 f"Severity: {severity_code} ({severity_display})\n"
                 + "-" * 60 + "\n"
             )
-
-        elif diagnosis_code == "69896004" and severity_display == "mild to moderate":
-            recommendation_text = (
-                "Recommendation: Start methotrexate OR hydroxychloroquine (if closer to low).\n"
-                "Use treat-to-target; escalate if not at target in 3–6 months.\n"
-                "Reason:\n"
-                f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
-                f"Severity: {severity_code} ({severity_display})\n"
-                + "-" * 60 + "\n"
-            )
-
-        elif diagnosis_code == "69896004" and severity_display == "moderate":
-            recommendation_text = (
-                "Recommendation: Start methotrexate monotherapy; titrate to >=15 mg/week within 4–6 weeks if tolerated.\n"
-                "Avoid longer-term glucocorticoids. If not at target on max MTX, add a bDMARD or tsDMARD.\n"
-                "Reason:\n"
-                f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
-                f"Severity: {severity_code} ({severity_display})\n"
-                + "-" * 60 + "\n"
-            )
-
-        elif diagnosis_code == "69896004" and severity_display == "moderate to severe":
-            recommendation_text = (
-                "Recommendation: Start methotrexate promptly (treat-to-target).\n"
-                "If not at target on max MTX, add a bDMARD or tsDMARD rather than triple therapy.\n"
-                "Reason:\n"
-                f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
-                f"Severity: {severity_code} ({severity_display})\n"
-                + "-" * 60 + "\n"
-            )
-
-        elif diagnosis_code == "69896004" and severity_display == "severe":
-            recommendation_text = (
-                "Recommendation: Start methotrexate promptly (treat-to-target).\n"
-                "Consider early escalation. If not at target on max MTX, add a bDMARD or tsDMARD.\n"
-                "Reason:\n"
-                f"Diagnosis Code: {diagnosis_code} ({diagnosis_display}) | "
-                f"Severity: {severity_code} ({severity_display})\n"
-                + "-" * 60 + "\n"
-            )
-
-        # append to file if we built a recommendation
-        if recommendation_text:
-            print(recommendation_text, end="")
-            with open(recommendations_file, "a", encoding="utf-8") as rf:
-                rf.write(recommendation_text)
+            print(rec_text, end="")
+            with open(output_file, "a", encoding="utf-8") as rf:
+                rf.write(rec_text)
 
 if __name__ == "__main__":
     extract_codes_and_severity()
